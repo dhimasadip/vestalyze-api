@@ -1,0 +1,9 @@
+process.env.NODE_ENV ??= 'test';
+process.env.DATABASE_URL ??= 'postgres://test:test@localhost:5432/test';
+process.env.REDIS_URL ??= 'redis://localhost:6379';
+process.env.LOG_LEVEL ??= 'fatal';
+process.env.CORS_ORIGINS ??= 'http://localhost:3000';
+process.env.JWT_SECRET ??= 'test-jwt-secret-must-be-at-least-32-chars-long';
+process.env.ENCRYPTION_KEY ??= 'test-encryption-key-32-chars-min-length';
+process.env.APP_BASE_URL ??= 'http://localhost:4000';
+process.env.FRONTEND_BASE_URL ??= 'http://localhost:3000';
