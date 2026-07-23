@@ -1,12 +1,4 @@
-import {
-  date,
-  index,
-  jsonb,
-  pgTable,
-  text,
-  timestamp,
-  uuid,
-} from 'drizzle-orm/pg-core';
+import { date, index, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import { fundamentalPeriodEnum } from './fundamentals';
 import { tickers } from './tickers';
 

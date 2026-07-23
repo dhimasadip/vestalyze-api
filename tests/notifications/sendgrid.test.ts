@@ -46,8 +46,8 @@ describe('SendGridEmailAdapter', () => {
       async () => new Response('rate limited', { status: 429 }),
     ) as typeof fetch;
     const adapter = new SendGridEmailAdapter('sg-key');
-    await expect(
-      adapter.send({ to: 'u@example.com', subject: 's', text: 't' }),
-    ).rejects.toThrow(/SendGrid send failed.*429/);
+    await expect(adapter.send({ to: 'u@example.com', subject: 's', text: 't' })).rejects.toThrow(
+      /SendGrid send failed.*429/,
+    );
   });
 });

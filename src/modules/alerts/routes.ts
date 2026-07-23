@@ -1,13 +1,7 @@
 import { Type } from '@sinclair/typebox';
 import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { planFromRequest } from '../../utils/delay-shift';
-import {
-  createAlert,
-  deleteAlert,
-  listAlertHistory,
-  listAlerts,
-  updateAlert,
-} from './service';
+import { createAlert, deleteAlert, listAlertHistory, listAlerts, updateAlert } from './service';
 
 const ConditionSchema = Type.Union([
   Type.Literal('above'),

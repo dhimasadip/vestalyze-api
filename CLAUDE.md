@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repository Status
 
-**Phases 0–4, Phase 9, Phase 10, and Phase 11 are complete.** The full plan lives in [buatkan-implementasi-plan-backend-imperative-ritchie.md](buatkan-implementasi-plan-backend-imperative-ritchie.md) (Bahasa Indonesia, 12 phases). Read that plan before doing anything substantive; it is the source of truth for architecture and sequencing.
+**Phases 0–5, Phase 9, Phase 10, Phase 11, and Phase 12 are complete.** The full plan lives in [buatkan-implementasi-plan-backend-imperative-ritchie.md](buatkan-implementasi-plan-backend-imperative-ritchie.md) (Bahasa Indonesia, 12 phases). Read that plan before doing anything substantive; it is the source of truth for architecture and sequencing.
 
 **Phase 0 — Bootstrap.** Fastify 5 factory ([src/app.ts](src/app.ts)), env validation via zod ([src/config/env.ts](src/config/env.ts)), Drizzle + node-postgres pool ([src/db/client.ts](src/db/client.ts)), ioredis client ([src/services/redis.ts](src/services/redis.ts)), cors/helmet/sentry/openapi plugins, `/healthz` + `/readyz` ([src/modules/health/routes.ts](src/modules/health/routes.ts)), Docker Compose with TimescaleDB + Redis, Dockerfile, fly.toml (region `jkt`), CI workflow.
 
@@ -96,7 +96,72 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **No live integration test against Postgres or a real Midtrans sandbox.** State-machine tests use an in-memory db stub keyed off Drizzle's table-name symbol. A real-DB smoke test (testcontainers) is on the Phase 12 checklist alongside the alert dispatcher one.
 - **Tier downgrade does not retroactively prune over-limit data.** A user dropping from `pro` back to `free` keeps their 5 watchlists; tier-gate only blocks future creations. Defer retroactive enforcement (or surface a "tier exceeded" banner) to product input.
 
-Next up is Phase 5 (Frontend Cutover — wire `apps/web` against this backend, retire `mockServices`).
+**Phase 12 — Hardening, Observability, Compliance.** Three pillars: per-IP / per-user throttling, log + error drain, UU PDP §7 endpoints.
+
+**Per-IP rate limit.** [src/plugins/rate-limit.ts](src/plugins/rate-limit.ts) runs in `onRequest` and increments a Redis fixed-window bucket keyed by `vestalyze:rl:ip:<ip>:<windowStartMin>`. Default budgets per plan §7: unauth=60/min (`RATE_LIMIT_UNAUTH_PER_MIN`), auth=600/min (`RATE_LIMIT_AUTH_PER_MIN`). Bearer-header presence flips the budget (the JWT is **not** decoded — the cost of verify-fail-and-retry is bounded by the same throttle). Response stamps `X-RateLimit-Limit/Remaining/Reset`; on exceed, 429 with `Retry-After`. Fail-open if Redis is unavailable so a momentary Redis hiccup doesn't 500 the request — the warning lands in logs. Exempt prefixes: `/healthz`, `/readyz`, `/api/v1/webhooks/*` (providers expect 2xx without throttling).
+
+**Per-user daily quota.** [src/services/quota.ts](src/services/quota.ts) — `consumeQuota(userId, plan, key)` increments a Redis bucket keyed `vestalyze:quota:<key>:<userId>:<wibDayStamp>` with a TTL that's `secondsUntilNextWibMidnight()` (00:00 Asia/Jakarta, not UTC — plan §3.4). Two keys today: `ai-signal` and `ticker-analysis`, budgets from `TIER_AI_SIGNAL_DAILY` / `TIER_TICKER_ANALYSIS_DAILY`. Helpers: `peekQuota` (read-only), `enforceQuota` (throws `429 QUOTA_EXCEEDED` on exhaustion). Surfaced to the FE via `GET /api/v1/me/usage`. The two AI-signal and ticker-analysis enforcement points belong to Phase 6 (AI worker) and a future "request fresh analysis" route respectively — the infrastructure ships now so those phases plug in without new infra.
+
+**Better Stack log drain.** [src/services/logging/betterstack.ts](src/services/logging/betterstack.ts) is a hand-rolled Pino-compatible writable that buffers (≤100 lines / 256KB / 2s) and POSTs to the configured ingest URL as NDJSON-in-array. Activated when `BETTERSTACK_SOURCE_TOKEN` is set; runs as a parallel multistream sink alongside stdout. Fails open — a 5xx from Better Stack drops the batch and logs to console. Flushed on app shutdown.
+
+**UU PDP §7 — Data Export.** [src/db/schema/data-export-requests.ts](src/db/schema/data-export-requests.ts) tracks per-user export requests through `pending → processing → ready/failed/expired`. Migration [0005_glassy_compliance.sql](src/db/migrations/0005_glassy_compliance.sql) adds the table + `users.deletedAt` index. Routes ([src/modules/me/routes.ts](src/modules/me/routes.ts)):
+- `POST /api/v1/me/exports` (auth) — creates row, enqueues `user.export` job, returns 202. Throttle: returns the existing in-flight request if one exists rather than fanning out a second bundle.
+- `GET /api/v1/me/exports` and `GET /api/v1/me/exports/:id` — poll endpoints.
+- `GET /api/v1/me/exports/:id/download` — streams the assembled JSON (inline `payload` jsonb for MVP) or 302-redirects to `storage_url` when S3 is wired. Returns `409 EXPORT_NOT_READY` if assembly is still in progress, `410 EXPORT_EXPIRED` past the 7-day TTL (`DATA_EXPORT_DOWNLOAD_TTL_HOURS`).
+
+The bundle assembly ([src/modules/compliance/service.ts](src/modules/compliance/service.ts) `fulfillDataExport`) gathers: user row (passwordHash + mfaSecretEncrypted redacted), subscriptions, payments (signature_key/card fields redacted), watchlists, formulas, alerts, push tokens (fcmToken redacted). Audit row written on every state transition.
+
+**UU PDP §7 — Right to Erasure.** `DELETE /api/v1/me` (auth) → `requestErasure()` stamps `users.deletedAt = now()`, revokes every refresh token, writes an audit row. The auth plugin ([src/plugins/auth.ts](src/plugins/auth.ts)) was extended with a DB lookup on every authed request — a soft-deleted user is rejected even with an unexpired access token (the 15-min TTL alone wasn't enough). Lookup fail-open on DB unavailable. The `user.hard-delete` cron sweeps users where `deletedAt < now - ERASURE_HARD_DELETE_AFTER_DAYS` (default 30) and CASCADE-deletes the user row; audit rows survive (7-year retention per PRD).
+
+**BullMQ workers** ([src/workers/user-export.ts](src/workers/user-export.ts), [src/workers/user-hard-delete.ts](src/workers/user-hard-delete.ts)) ride the same per-replica gate pattern as Phase 9/10/11: `ENABLE_UU_PDP_WORKERS=false` default; flip on the dedicated worker host. Sweep interval `UU_PDP_SWEEP_INTERVAL_MS` (default 6h). Boot wiring lives in [src/workers/index.ts](src/workers/index.ts) `startUuPdpWorkers()`.
+
+**Admin trigger** ([src/modules/internal/routes.ts](src/modules/internal/routes.ts)) — `POST /api/v1/internal/jobs/user-hard-delete/trigger` with `X-Internal-Token` runs one synchronous sweep for incident replay.
+
+**Load tests + runbooks.** [scripts/k6/](scripts/k6/) ships `smoke.js` (1 VU × 10 iters) and `load.js` (ramping VUs to PEAK_VUS / hold / ramp down) with PRD §7 thresholds (P95 < 500ms, error rate < 1%). [INCIDENT_RESPONSE.md](INCIDENT_RESPONSE.md) defines Sev 1/2/3 + per-symptom playbooks (DB down, Redis down, payment webhook storm, alert backlog, market-data stall, quota bypass, export stuck). [ONCALL.md](ONCALL.md) covers rotation, tooling, pre-shift checklist, escalation tree. [SECURITY.md](SECURITY.md) walks the OWASP Top 10 posture, secrets rotation matrix, dependency audit policy, threat model, and reporting path (`security@vestalyze.id`).
+
+### Known Phase 12 gaps (deliberate)
+
+- **The fixed-window rate-limit briefly allows ~2x the nominal rate at window boundaries.** Acceptable trade-off vs sliding-window's per-request cost at the 10K concurrent target. Sliding-window with a Redis sorted set is a future optimisation if abuse patterns warrant it.
+- **`RATE_LIMIT_TRUST_PROXY` is false by default.** Production deploys behind Railway/Fly must flip it on, or all rate limits collapse onto the LB's IP. Document in the deploy checklist.
+- **Quota enforcement points are not wired to existing routes.** `consumeQuota`/`enforceQuota` exist as infrastructure; the AI-signal endpoint lands in Phase 6 (Python worker) and a "request fresh analysis" endpoint hasn't been spec'd. `/me/usage` returns the current counter state regardless.
+- **No fail-closed mode for rate-limit on Redis outage.** Plan trade-off: a Redis blip must not 500 every request. Mitigation if abuse is sustained while Redis is down: temporarily set `RATE_LIMIT_ENABLED=false` and lean on the LB-level limit (which exists at the Railway/Fly layer).
+- **Better Stack drain is single-threaded in the main process.** A POST hang would block the buffer flush task; the timer is `unref`-ed so it doesn't keep the event loop alive at shutdown. If batch latency starts mattering, move to a Pino transport in a worker thread.
+- **Data export is stored inline in `data_export_requests.payload`.** S3 wiring (signed URL → email) is the plan §12 target shape; MVP stores JSON in Postgres because S3 credentials aren't provisioned yet. Schema includes `storage_url` for the future. Per-user payload ≥ 10MB is a reason to flip to S3 immediately.
+- **No email notification on export ready.** The FE polls `GET /me/exports/:id`. Add the SendGrid send in `fulfillDataExport` once the email template ships.
+- **Hard-delete sweep does not unsubscribe the user from external services first.** A user with active Midtrans recurring (when wired in Phase 11 follow-up) needs the recurring subscription cancelled before the row is purged. Add the cancel call to `runHardDeleteSweep` once recurring is live.
+- **Auth plugin's deletedAt check is a per-request DB hit.** One indexed PK lookup is cheap, but at 600 req/min/user the cost adds up. If it becomes hot, cache the deletedAt result in Redis with a 60s TTL.
+- **k6 load tests are scaffolded but not run on PR.** CI integration is a follow-up — the scripts live in `scripts/k6/` so the on-call can run them ad-hoc against staging. See [scripts/k6/README.md](scripts/k6/README.md).
+- **No external pentest yet.** Deferred until post-launch; tracked in the SECURITY.md cadence section.
+
+**Phase 5 — Frontend Cutover.** `apps/web` no longer ships `mockServices` or the email-base64 `auth-mock` cookie. Everything goes through vestalyze-api over a thin Next.js proxy layer.
+
+**FE repo:** `/home/dhimasadip/coding/vestalyze/apps/web` (Next.js 16 + React 19). Read its [README.md](../vestalyze/apps/web/README.md) for the cutover-specific operational notes.
+
+**Three layers wired:**
+- **Server components** (`app/(app)/dashboard/page.tsx`, `app/(app)/analisa/[ticker]/page.tsx`, `app/(app)/layout.tsx`, `app/(app)/pengaturan/page.tsx`) call `lib/server/backend.ts` — a tiny `backendFetch<T>(path)` helper that lifts the `vestalyze_session` cookie to `Authorization: Bearer <token>` and unwraps the `{data}` envelope. `backendFetchOrNull<T>` returns null on 404 (used for ticker-not-found).
+- **Browser fetches** call `/api/<group>` exactly as before, but the route handler is now a thin proxy via `lib/server/proxy.ts`. Path translations live per route file (e.g. `/api/analisa/[ticker]` → `/api/v1/tickers/[ticker]`; `DELETE /api/screener/presets?id=…` → `DELETE /api/v1/screener/presets/{id}`). The proxy streams the body + preserves the BE envelope verbatim and only translates auth (cookie → Bearer header).
+- **Auth** (`app/api/auth/{login,register,logout}/route.ts`) proxies to `/api/v1/auth/*` and stamps real cookies via `lib/server/session.ts` — `vestalyze_session` (access JWT, ~15min, HttpOnly+SameSite=Lax) and `vestalyze_refresh` (refresh token, ~30d, HttpOnly+SameSite=Strict).
+
+**Session shape change:** the FE used to encode the user email in base64 inside the cookie. Post-cutover that cookie carries an HS256 JWT signed by vestalyze-api. The FE middleware ([apps/web/middleware.ts](../vestalyze/apps/web/middleware.ts)) still only does a cookie-presence check — the backend re-verifies the JWT on every authed request and rejects soft-deleted users via the Phase 12 `users.deletedAt` lookup. The FE never gets a copy of `JWT_SECRET`.
+
+**Seed data kept for SSG:** the static reference dataset (tickers, sectors, glossary terms) used by `app/sitemap.ts` and the marketing pages (`saham/[ticker]`, `sektor/[sectorId]`, `glosarium/*`) moved from `server/mock/datasets.ts` to `apps/web/lib/seed-data.ts` so SSG doesn't hard-depend on the backend being reachable at build time. The CRUD-style `mockServices` facade and the `auth-mock.ts` module are gone. Switching marketing pages to `backendFetch` with `revalidateSeconds: 3600` is a future polish.
+
+**FE env (in `apps/web/.env.local`):**
+- `VESTALYZE_API_BASE_URL` — backend host (server-only; not exposed to the client bundle). Default `http://localhost:4000`.
+- `NEXT_PUBLIC_APP_URL` — public FE URL for OG metadata + sitemap.
+
+**E2E smoke test** ([apps/web/e2e/smoke.spec.ts](../vestalyze/apps/web/e2e/smoke.spec.ts)) — Playwright scaffold covers register → login → dashboard → analisa BBCA → watchlist → logout per plan §10 Phase 5. Install Playwright (`pnpm add -D @playwright/test`) + `pnpm exec playwright install chromium` once before the first run.
+
+### Known Phase 5 gaps (deliberate)
+
+- **`/api/v1/tickers/[ticker]` doesn't fully match the FE `StockAnalysis` shape.** BE returns ticker row + valuation_cache + financial_health; FE expects extras (`formulaResults`, `candles`, richer technicals). Bridge by either extending the BE response or adding a transform in `lib/server/proxy.ts`. Today the FE renders partial data and may show empty sections (Phase 6 + Phase 7 also fill in some of these — AI signals + fundamentals).
+- **Marketing SSG still uses seed data.** Glossary has no BE endpoint; `saham/[ticker]` and `sektor/[sectorId]` could move to `backendFetch` with revalidate-3600 once we trust BE reachability from the build environment.
+- **No automatic refresh-token rotation in the FE.** A BE 401 surfaces as a toast and the user re-logs in. Add a `lib/api/client.ts` interceptor that calls `POST /api/auth/refresh` + retries once if this becomes a UX pain.
+- **MFA flow not wired in the FE.** The login proxy surfaces `{ mfa: { required: true } }` if the BE asks for an OTP, but the FE form doesn't prompt for it. Wire a second-step OTP input once MFA gets product priority.
+- **Playwright test selectors are best-guess.** The `Tambah/Simpan/Keluar` button names match the current FE copy; if the design system swaps labels, the smoke test needs updating. Run against the real FE before declaring it green.
+- **No `/api/v1/auth/me` round-trip on session restore.** The FE decodes the access JWT to surface `sub` + `plan` + `email` for SSR rendering; richer user fields (e.g. `preferredTicker`) require an explicit call. Acceptable trade-off — the JWT is small and refreshes every 15min.
+
+Next up is Phase 6 (AI Insights Pipeline — Python `vestalyze-worker` repo with the Claude Haiku daily signal job).
 
 The companion frontend lives at `/home/dhimasadip/coding/vestalyze/apps/web` (Next.js 16 with mock API routes). The PRD is at `/home/dhimasadip/coding/vestalyze/Vestalyze_PRD_v1.1.md`.
 
@@ -129,6 +194,8 @@ These are deviations or constraints that aren't discoverable from code alone —
 - **Payment webhooks bypass JWT.** Provider auth is signature-based (Midtrans `signature_key = SHA512(order_id + status_code + gross_amount + server_key)`) or token-based (Xendit `x-callback-token` header). The Fastify route bypasses `app.authenticate`; the adapter throws `401 INVALID_SIGNATURE` on a bad signature/token.
 - **`order_id` is the webhook idempotency key.** `payment_transactions.order_id` is `UNIQUE`; replayed webhooks either no-op (identical status) or move the state forward. A late `pending` notification arriving after `settlement` is explicitly suppressed.
 - **Subscription state machine is in-process, not in BullMQ.** The renew worker is a thin wrapper around `runSubscriptionRenew(now, graceHours)`. Tests exercise the state machine directly; the queue exists only for the per-replica gate + cron-style scheduling.
+- **Rate-limit + Better Stack drain are hand-rolled, not packaged.** Same trade-off as the notification adapters — `@fastify/rate-limit` and `@logtail/pino` would each add transitive deps for ~80 lines of code we control. The rate-limit plugin fails open if Redis is unavailable; the Better Stack drain drops batches on POST failure. Both log the failure mode and never 500 the caller.
+- **Soft-delete is enforced at auth, not at every query.** Adding `deletedAt IS NULL` to every per-user SELECT is brittle. Instead the auth plugin does one indexed PK lookup per authed request and refuses if `users.deletedAt` is set — a soft-deleted user's existing access token becomes useless within milliseconds rather than at the 15-min TTL.
 
 ## Planned Repo Layout
 

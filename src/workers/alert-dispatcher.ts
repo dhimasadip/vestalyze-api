@@ -102,7 +102,10 @@ async function fetchPushTokens(userId: string): Promise<string[]> {
   return rows.map((r) => r.token);
 }
 
-async function tryEmail(to: string, payload: ReturnType<typeof buildEmail>): Promise<ChannelOutcome> {
+async function tryEmail(
+  to: string,
+  payload: ReturnType<typeof buildEmail>,
+): Promise<ChannelOutcome> {
   try {
     await email.send({ to, subject: payload.subject, text: payload.text, html: payload.html });
     return { status: 'ok' };
@@ -160,13 +163,15 @@ async function trySms(
   }
 }
 
-export async function processAlertDispatch(
-  data: AlertDispatchJobData,
-): Promise<DispatchSummary> {
+export async function processAlertDispatch(data: AlertDispatchJobData): Promise<DispatchSummary> {
   const owner = await fetchAlertOwner(data.alertId);
   if (!owner) {
     // Alert was deleted between evaluator and dispatcher — quietly drop.
-    return { alertId: data.alertId, delivered: [], status: { all: { status: 'skipped', error: 'alert_missing' } } };
+    return {
+      alertId: data.alertId,
+      delivered: [],
+      status: { all: { status: 'skipped', error: 'alert_missing' } },
+    };
   }
 
   const status: Record<string, ChannelOutcome> = {};

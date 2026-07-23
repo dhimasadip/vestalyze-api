@@ -9,6 +9,7 @@ import { HttpError } from '../../utils/http-error.js';
 import { runAlertEvaluator } from '../../workers/alert-evaluator.js';
 import { runIntradayIngestor } from '../../workers/intraday-ingestor.js';
 import { processSubscriptionRenew } from '../../workers/subscription-renew.js';
+import { processUserHardDelete } from '../../workers/user-hard-delete.js';
 
 function requireAdmin(token: string | undefined): void {
   const configured = env.INTERNAL_ADMIN_TOKEN;
@@ -74,6 +75,24 @@ export const internalRoutes: FastifyPluginAsyncTypebox = async (app) => {
       const token = request.headers['x-internal-token'];
       requireAdmin(typeof token === 'string' ? token : undefined);
       const summary = await processSubscriptionRenew();
+      return { data: summary };
+    },
+  );
+
+  app.post(
+    '/internal/jobs/user-hard-delete/trigger',
+    {
+      schema: {
+        tags: ['internal'],
+        headers: Type.Object({
+          'x-internal-token': Type.Optional(Type.String()),
+        }),
+      },
+    },
+    async (request) => {
+      const token = request.headers['x-internal-token'];
+      requireAdmin(typeof token === 'string' ? token : undefined);
+      const summary = await processUserHardDelete();
       return { data: summary };
     },
   );

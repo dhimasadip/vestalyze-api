@@ -11,6 +11,10 @@ export default ts.config(
       'src/db/migrations/',
       'pnpm-lock.yaml',
       '.tsbuildinfo',
+      // k6 scripts run in the k6 JS runtime — `__ENV`, `__VU`, etc. are k6
+      // globals not Node ones, and the import URLs (`k6/http`) aren't on
+      // disk. Lint them via k6's own linter, not eslint.
+      'scripts/k6/',
     ],
   },
   js.configs.recommended,

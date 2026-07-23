@@ -2,10 +2,12 @@ import { buildApp } from './app.js';
 import { env } from './config/env.js';
 import { closeDb } from './db/client.js';
 import { closeRedis } from './services/redis.js';
+import { closeBetterStackStream } from './services/logging/betterstack.js';
 import {
   startAlertWorkers,
   startIntradayIngestor,
   startSubscriptionRenewWorker,
+  startUuPdpWorkers,
   stopAlertWorkers,
 } from './workers/index.js';
 
@@ -52,6 +54,22 @@ async function main() {
     }
   }
 
+  if (env.ENABLE_UU_PDP_WORKERS) {
+    try {
+      await startUuPdpWorkers();
+      app.log.info(
+        {
+          sweepMs: env.UU_PDP_SWEEP_INTERVAL_MS,
+          graceDays: env.ERASURE_HARD_DELETE_AFTER_DAYS,
+          exportTtlH: env.DATA_EXPORT_DOWNLOAD_TTL_HOURS,
+        },
+        'UU PDP workers started (user.export + user.hard-delete)',
+      );
+    } catch (err) {
+      app.log.error({ err }, 'failed to start UU PDP workers');
+    }
+  }
+
   const shutdown = async (signal: string) => {
     app.log.info({ signal }, 'shutting down');
     try {
@@ -59,6 +77,7 @@ async function main() {
       await stopAlertWorkers();
       await closeDb();
       await closeRedis();
+      await closeBetterStackStream();
       process.exit(0);
     } catch (err) {
       app.log.error({ err }, 'shutdown error');

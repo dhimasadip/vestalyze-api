@@ -15,6 +15,9 @@ export const ALERT_EVALUATE_QUEUE = 'alert.evaluate';
 export const ALERT_DISPATCH_QUEUE = 'alert.dispatch';
 export const INTRADAY_INGESTOR_QUEUE = 'market-data.intraday';
 export const SUBSCRIPTION_RENEW_QUEUE = 'subscription.renew';
+// Phase 12 UU PDP queues.
+export const USER_EXPORT_QUEUE = 'user.export';
+export const USER_HARD_DELETE_QUEUE = 'user.hard-delete';
 
 export interface AlertEvaluateJobData {
   // Empty today — the cron tick scans every active alert. Reserved for future
@@ -30,6 +33,15 @@ export interface IntradayIngestorJobData {
 
 export interface SubscriptionRenewJobData {
   // Empty today — the cron tick scans every subscription past its period end.
+  shard?: string;
+}
+
+export interface UserExportJobData {
+  requestId: string;
+}
+
+export interface UserHardDeleteJobData {
+  // Empty — the cron tick scans every soft-deleted user past the grace window.
   shard?: string;
 }
 
@@ -143,6 +155,30 @@ export async function scheduleSubscriptionRenewRepeat(intervalMs: number): Promi
     {
       repeat: { every: intervalMs },
       jobId: 'subscription.renew.tick',
+      removeOnComplete: { age: 24 * 3600, count: 30 },
+      removeOnFail: { age: 7 * 24 * 3600 },
+    },
+  );
+}
+
+export async function enqueueUserExport(data: UserExportJobData): Promise<void> {
+  // jobId = requestId so a double-click on /me/exports doesn't fan out two
+  // bundle assemblies for the same export request.
+  await getQueue<UserExportJobData>(USER_EXPORT_QUEUE).add('export', data, {
+    jobId: `user.export:${data.requestId}`,
+    removeOnComplete: { age: 7 * 24 * 3600, count: 200 },
+    removeOnFail: { age: 30 * 24 * 3600 },
+  });
+}
+
+export async function scheduleUserHardDeleteRepeat(intervalMs: number): Promise<void> {
+  const queue = getQueue<UserHardDeleteJobData>(USER_HARD_DELETE_QUEUE);
+  await queue.add(
+    'tick',
+    {},
+    {
+      repeat: { every: intervalMs },
+      jobId: 'user.hard-delete.tick',
       removeOnComplete: { age: 24 * 3600, count: 30 },
       removeOnFail: { age: 7 * 24 * 3600 },
     },

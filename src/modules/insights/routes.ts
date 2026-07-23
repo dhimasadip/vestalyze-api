@@ -4,11 +4,7 @@ import { getInsightsForTicker } from './service';
 
 const SignalSchema = Type.Object({
   signalDate: Type.String(),
-  signal: Type.Union([
-    Type.Literal('bullish'),
-    Type.Literal('neutral'),
-    Type.Literal('bearish'),
-  ]),
+  signal: Type.Union([Type.Literal('bullish'), Type.Literal('neutral'), Type.Literal('bearish')]),
   strength: Type.Integer(),
   reason: Type.Union([Type.String(), Type.Null()]),
   modelVersion: Type.Union([Type.String(), Type.Null()]),

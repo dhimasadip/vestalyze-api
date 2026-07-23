@@ -112,6 +112,50 @@ const EnvSchema = z.object({
     .int()
     .positive()
     .default(24 * 60 * 60 * 1000),
+
+  // --- Phase 12: Hardening, Observability, Compliance (plan §12, PRD §7) ---
+  // Per-IP token bucket budgets per 60s window. Plan §7 defaults: 60/min
+  // unauth, 600/min auth.
+  RATE_LIMIT_ENABLED: z
+    .string()
+    .default('true')
+    .transform((s) => s === 'true'),
+  RATE_LIMIT_UNAUTH_PER_MIN: z.coerce.number().int().positive().default(60),
+  RATE_LIMIT_AUTH_PER_MIN: z.coerce.number().int().positive().default(600),
+  // Trust X-Forwarded-For only behind a known proxy. Disable in dev when
+  // calling localhost directly; flip on under Railway/Fly LB.
+  RATE_LIMIT_TRUST_PROXY: z
+    .string()
+    .default('false')
+    .transform((s) => s === 'true'),
+
+  // Better Stack log drain. Unset = noop. Set token + base URL to ship Pino
+  // batches to the Better Stack ingest endpoint.
+  BETTERSTACK_SOURCE_TOKEN: z.string().optional(),
+  BETTERSTACK_INGEST_URL: z.string().url().default('https://in.logs.betterstack.com'),
+
+  // UU PDP (UU No. 27/2022) compliance.
+  // Soft-delete grace window before user.hard-delete worker purges the row.
+  ERASURE_HARD_DELETE_AFTER_DAYS: z.coerce.number().int().positive().default(30),
+  // Lifetime of a data-export download link (PRD §7: GDPR-style export).
+  DATA_EXPORT_DOWNLOAD_TTL_HOURS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(7 * 24),
+  // Per-replica gate. Only the dedicated worker node should run the UU PDP
+  // cron — both `user.export` and `user.hard-delete` ride this flag.
+  ENABLE_UU_PDP_WORKERS: z
+    .string()
+    .default('false')
+    .transform((s) => s === 'true'),
+  // Hard-delete sweep cadence; default 6h is enough headroom against a 30d
+  // grace window while keeping the cron tick chatter low.
+  UU_PDP_SWEEP_INTERVAL_MS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(6 * 60 * 60 * 1000),
 });
 
 const parsed = EnvSchema.safeParse(process.env);

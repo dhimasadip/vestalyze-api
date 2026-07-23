@@ -98,10 +98,7 @@ async function fetchRecentTriggers(
     .select({ alertId: alertHistory.alertId })
     .from(alertHistory)
     .where(
-      and(
-        inArray(alertHistory.alertId, alertIds),
-        sql`${alertHistory.triggeredAt} >= ${cutoff}`,
-      ),
+      and(inArray(alertHistory.alertId, alertIds), sql`${alertHistory.triggeredAt} >= ${cutoff}`),
     )
     .orderBy(desc(alertHistory.triggeredAt));
   return new Set(rows.map((r) => r.alertId));
@@ -109,10 +106,7 @@ async function fetchRecentTriggers(
 
 async function markEvaluated(alertIds: string[], at: Date): Promise<void> {
   if (alertIds.length === 0) return;
-  await db
-    .update(alerts)
-    .set({ lastEvaluatedAt: at })
-    .where(inArray(alerts.id, alertIds));
+  await db.update(alerts).set({ lastEvaluatedAt: at }).where(inArray(alerts.id, alertIds));
 }
 
 export async function runAlertEvaluator(): Promise<EvaluatorSummary> {

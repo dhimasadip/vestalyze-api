@@ -34,7 +34,10 @@ const SORT_COLUMNS = {
   pbv: valuationCache.pbv,
 } as const;
 
-function applyRange(column: SQL.Aliased | typeof tickers.ticker | unknown, range?: RangeFilter): SQL[] {
+function applyRange(
+  column: SQL.Aliased | typeof tickers.ticker | unknown,
+  range?: RangeFilter,
+): SQL[] {
   if (!range) return [];
   const conds: SQL[] = [];
   // We use any of the typed Pg columns; drizzle accepts them via gte/lte.

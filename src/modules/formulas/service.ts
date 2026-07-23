@@ -87,12 +87,10 @@ export async function createFormula(
     .from(formulas)
     .where(eq(formulas.userId, userId));
   if ((existing[0]?.c ?? 0) >= limit) {
-    throw new HttpError(
-      403,
-      'FORMULA_LIMIT_EXCEEDED',
-      `Plan ${plan} maksimal ${limit} formula`,
-      { limit, plan },
-    );
+    throw new HttpError(403, 'FORMULA_LIMIT_EXCEEDED', `Plan ${plan} maksimal ${limit} formula`, {
+      limit,
+      plan,
+    });
   }
 
   const inserted = await db

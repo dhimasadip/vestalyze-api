@@ -38,7 +38,11 @@ const FormulaSchema = Type.Object({
 const VariableSchema = Type.Object({
   name: Type.String(),
   description: Type.String(),
-  source: Type.Union([Type.Literal('quote'), Type.Literal('valuation'), Type.Literal('fundamental')]),
+  source: Type.Union([
+    Type.Literal('quote'),
+    Type.Literal('valuation'),
+    Type.Literal('fundamental'),
+  ]),
   unit: Type.Union([
     Type.Literal('multiplier'),
     Type.Literal('percent'),

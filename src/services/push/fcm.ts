@@ -142,11 +142,7 @@ function pickPushAdapter(): PushAdapter {
         console.warn('[push] FCM_SERVICE_ACCOUNT_JSON parse failed; falling back', err);
       }
     }
-    return new FcmHttpV1Adapter(
-      env.FCM_PROJECT_ID,
-      serviceAccount,
-      env.FCM_ACCESS_TOKEN ?? null,
-    );
+    return new FcmHttpV1Adapter(env.FCM_PROJECT_ID, serviceAccount, env.FCM_ACCESS_TOKEN ?? null);
   }
   return new ConsolePushAdapter();
 }

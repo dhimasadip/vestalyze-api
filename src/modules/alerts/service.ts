@@ -115,12 +115,10 @@ export async function createAlert(
     .from(alerts)
     .where(and(eq(alerts.userId, userId), eq(alerts.isActive, true)));
   if ((activeCount[0]?.c ?? 0) >= limit) {
-    throw new HttpError(
-      403,
-      'ALERT_LIMIT_EXCEEDED',
-      `Plan ${plan} maksimal ${limit} alert aktif`,
-      { limit, plan },
-    );
+    throw new HttpError(403, 'ALERT_LIMIT_EXCEEDED', `Plan ${plan} maksimal ${limit} alert aktif`, {
+      limit,
+      plan,
+    });
   }
 
   const inserted = await db

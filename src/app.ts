@@ -1,5 +1,6 @@
 import Fastify, { type FastifyError, type FastifyServerOptions } from 'fastify';
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
+import pino, { multistream, type StreamEntry } from 'pino';
 import { randomUUID } from 'node:crypto';
 import { env } from './config/env.js';
 import { REQUEST_ID_HEADER } from './config/constants.js';
@@ -10,6 +11,8 @@ import openapiPlugin from './plugins/openapi.js';
 import cookiePlugin from './plugins/cookie.js';
 import authPlugin from './plugins/auth.js';
 import tierGatePlugin from './plugins/tier-gate.js';
+import rateLimitPlugin from './plugins/rate-limit.js';
+import { getBetterStackStream } from './services/logging/betterstack.js';
 import { healthRoutes } from './modules/health/routes.js';
 import { authRoutes } from './modules/auth/routes.js';
 import { sectorRoutes } from './modules/sectors/routes.js';
@@ -27,18 +30,32 @@ import { internalRoutes } from './modules/internal/routes.js';
 import { AuthError } from './modules/auth/errors.js';
 import { HttpError } from './utils/http-error.js';
 
-export async function buildApp(opts: FastifyServerOptions = {}) {
-  const app = Fastify({
-    logger: {
+function buildLogger() {
+  // pino-pretty stays the local dev sink. Better Stack ships parallel via
+  // multistream when BETTERSTACK_SOURCE_TOKEN is set (plan §12 / PRD §7).
+  const betterStack = getBetterStackStream();
+  if (!betterStack) {
+    return {
       level: env.LOG_LEVEL,
       transport:
         env.NODE_ENV === 'development'
           ? {
-              target: 'pino-pretty',
+              target: 'pino-pretty' as const,
               options: { translateTime: 'HH:MM:ss Z', ignore: 'pid,hostname' },
             }
           : undefined,
-    },
+    };
+  }
+  const streams: StreamEntry[] = [
+    { stream: process.stdout },
+    { stream: { write: (chunk: string) => betterStack.write(chunk) } },
+  ];
+  return pino({ level: env.LOG_LEVEL }, multistream(streams));
+}
+
+export async function buildApp(opts: FastifyServerOptions = {}) {
+  const app = Fastify({
+    logger: buildLogger(),
     genReqId: (req) => {
       const incoming = req.headers[REQUEST_ID_HEADER];
       return typeof incoming === 'string' && incoming.length > 0 ? incoming : randomUUID();
@@ -96,6 +113,7 @@ export async function buildApp(opts: FastifyServerOptions = {}) {
   await app.register(helmetPlugin);
   await app.register(corsPlugin);
   await app.register(cookiePlugin);
+  await app.register(rateLimitPlugin);
   await app.register(authPlugin);
   await app.register(tierGatePlugin);
   await app.register(openapiPlugin);

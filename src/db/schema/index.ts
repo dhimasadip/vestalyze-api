@@ -22,3 +22,4 @@ export * from './fundamentals';
 export * from './fundamental-raw';
 export * from './subscriptions';
 export * from './payment-transactions';
+export * from './data-export-requests';

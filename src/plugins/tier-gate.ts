@@ -7,9 +7,7 @@ const PLAN_RANK: Record<UserPlan, number> = { free: 0, pro: 1, enterprise: 2 };
 
 declare module 'fastify' {
   interface FastifyInstance {
-    requireTier: (
-      min: UserPlan,
-    ) => (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
+    requireTier: (min: UserPlan) => (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
   }
 }
 

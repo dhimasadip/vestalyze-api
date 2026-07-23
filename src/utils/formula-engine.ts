@@ -270,10 +270,7 @@ export function compileFormula(expression: string): CompiledFormula {
     throw new FormulaError('EMPTY_EXPRESSION', 'Ekspresi tidak boleh kosong');
   }
   if (trimmed.length > MAX_EXPRESSION_LENGTH) {
-    throw new FormulaError(
-      'EXPRESSION_TOO_LONG',
-      `Maksimal ${MAX_EXPRESSION_LENGTH} karakter`,
-    );
+    throw new FormulaError('EXPRESSION_TOO_LONG', `Maksimal ${MAX_EXPRESSION_LENGTH} karakter`);
   }
   const tokens = tokenize(trimmed);
   const ast = new Parser(tokens).parse();
@@ -411,7 +408,12 @@ export interface FormulaVariable {
 
 export const FORMULA_VARIABLES: FormulaVariable[] = [
   { name: 'Price', description: 'Harga terakhir', source: 'quote', unit: 'idr' },
-  { name: 'ChangePercent', description: 'Perubahan harga 1H (%)', source: 'quote', unit: 'percent' },
+  {
+    name: 'ChangePercent',
+    description: 'Perubahan harga 1H (%)',
+    source: 'quote',
+    unit: 'percent',
+  },
   { name: 'Volume', description: 'Volume transaksi', source: 'quote', unit: 'count' },
   { name: 'MktCap', description: 'Market capitalization', source: 'quote', unit: 'idr' },
   { name: 'PER', description: 'Price-to-Earnings Ratio', source: 'valuation', unit: 'multiplier' },
